@@ -40,20 +40,21 @@ Extracts heading paragraphs from a .docx file.
 ### Heading object
 - **number**: The reconstructed heading number (e.g., '1.', 'a.', 'I.', or None)
 - **text**: The paragraph text
-- **level**: Heading level (0 for Heading1, 1 for Heading2, ...)
-- **style**: The style name (e.g., 'Heading1')
+- **level**: Heading level (taken from outlineLvl in styles.xml; e.g., <w:outlineLvl w:val="0"/> is level 0)
+- **style**: The style name (e.g., 'Heading1', but may vary by locale or customization)
 
 ## Design Notes & Pitfalls
-- Word heading numbers may be defined by paragraph styles (Heading1, Heading2, ...) or by explicit numbering (numPr).
+- Word heading numbers may be defined by paragraph styles or by explicit numbering (numPr).
 - Numbering format and pattern are defined in numbering.xml, not in the style name.
 - styles.xml may provide default numbering for a style, but not always; fallback logic is used.
-- Heading level is inferred from the style name (e.g., Heading2 → level 1).
+- Heading extraction is based on the outline level (<w:outlineLvl>) defined in styles.xml, not just style name (e.g., 'Heading1').
+- Only paragraph styles with an outline level are treated as headings; the heading level is taken from outlineLvl.
 - Some headings may have no numbering; these are returned with number=None.
 - Handling numbering resets and multi-level numbering is tricky: counters are managed per numId and per level.
 - Word's internal numbering can be customized in complex ways; this code covers the most common cases.
 
 ## Limitations
-- Only paragraphs with styles starting with 'Heading' are considered headings.
+- Only paragraphs whose style has an outline level (outlineLvl) are considered headings.
 - Custom numbering formats beyond decimal, lowerLetter, upperLetter, roman are not fully supported.
 - Complex or deeply customized Word documents may require further extension.
 

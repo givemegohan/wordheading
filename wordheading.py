@@ -16,10 +16,11 @@ Usage Example:
         print(h.number, h.text, h.level, h.style)
 
 Design Notes & Pitfalls:
-- In Word, heading numbers may be defined by paragraph styles (Heading1, Heading2, ...) or by explicit numbering (numPr).
+- In Word, heading numbers may be defined by paragraph styles or by explicit numbering (numPr).
 - The actual numbering format (decimal, lowerLetter, roman, etc.) and pattern (e.g. "%1.", "%1.%2.") are defined in numbering.xml, not in the style name.
 - Styles.xml may provide default numbering for a style, but not always; fallback logic is needed.
-- Heading level is not always present in numbering info, so we infer it from the style name (e.g. Heading2 -> level 1).
+- Heading extraction is based on the outline level (<w:outlineLvl>) defined in styles.xml, not just style name (e.g. "Heading1").
+- Only paragraph styles with an outline level are treated as headings; the heading level is taken from outlineLvl (e.g. <w:outlineLvl w:val="0"/> is level 0).
 - Some headings may have no numbering at all; these are returned with number=None.
 - Handling numbering resets and multi-level numbering is tricky: counters must be managed per numId and per level.
 - Word's internal numbering can be customized in complex ways; this code covers the most common cases.
@@ -91,7 +92,8 @@ def extract_headings(docx_path):
     """
     Main API: Extracts heading paragraphs from a .docx file.
     Returns a list of Heading objects with numbering, text, level, and style.
-    Only paragraphs with styles starting with 'Heading' are considered headings.
+    Only paragraphs whose style has an outline level (outlineLvl) defined in styles.xml are considered headings.
+    The heading level is taken from outlineLvl (e.g. <w:outlineLvl w:val="0"/> is level 0).
     Numbering is reconstructed using numbering.xml and styles.xml if possible.
     If numbering info is missing, number=None is returned.
     """
@@ -121,12 +123,17 @@ def extract_headings(docx_path):
             lvls[ilvl] = {'numFmt': numFmt, 'lvlText': lvlText}
         absnumid_to_lvls[absnumid] = lvls
 
-    # Parse styles.xml: map styleId -> default numPr (numId, ilvl)
-    style_numpr_map = {}
-    for style in style_tree.xpath('//w:style', namespaces=NS):
+    # Parse styles.xml: map styleId -> default numPr (numId, ilvl) and outlineLvl
+    style_info_map = {}
+    for style in style_tree.xpath('//w:style[@w:type="paragraph"]', namespaces=NS):
         style_id = style.get('{%s}styleId' % NS['w'])
         pPr = style.find('w:pPr', NS)
+        outlineLvl = None
+        numId = ilvl = None
         if pPr is not None:
+            outlineLvl_elem = pPr.find('w:outlineLvl', NS)
+            if outlineLvl_elem is not None:
+                outlineLvl = outlineLvl_elem.get('{%s}val' % NS['w'])
             numPr = pPr.find('w:numPr', NS)
             if numPr is not None:
                 ilvl_elem = numPr.find('w:ilvl', NS)
@@ -134,7 +141,7 @@ def extract_headings(docx_path):
                 if numId_elem is not None:
                     numId = numId_elem.get('{%s}val' % NS['w'])
                     ilvl = ilvl_elem.get('{%s}val' % NS['w']) if ilvl_elem is not None else None
-                    style_numpr_map[style_id] = {'numId': numId, 'ilvl': ilvl}
+        style_info_map[style_id] = {'numId': numId, 'ilvl': ilvl, 'outlineLvl': outlineLvl}
 
     heading_counters = {}
     headings = []
@@ -143,17 +150,14 @@ def extract_headings(docx_path):
         numPr = pPr.find('w:numPr', NS) if pPr is not None else None
         ilvl = numId = None
         pStyle = None
+        outlineLvl = None
         if pPr is not None:
             pStyle_elem = pPr.find('w:pStyle', NS)
             if pStyle_elem is not None:
                 pStyle = pStyle_elem.get('{%s}val' % NS['w'])
-        # Infer heading level from style name (Heading1 -> 0, Heading2 -> 1, ...)
-        style_level = None
-        if pStyle and pStyle.startswith('Heading'):
-            try:
-                style_level = int(pStyle.replace('Heading','')) - 1
-            except Exception:
-                style_level = None
+                # Get outlineLvl from style_info_map
+                if pStyle in style_info_map:
+                    outlineLvl = style_info_map[pStyle]['outlineLvl']
         # Get numbering info from paragraph or style
         if numPr is not None:
             ilvl_elem = numPr.find('w:ilvl', NS)
@@ -162,13 +166,14 @@ def extract_headings(docx_path):
                 ilvl = ilvl_elem.get('{%s}val' % NS['w'])
             if numId_elem is not None:
                 numId = numId_elem.get('{%s}val' % NS['w'])
-        elif pStyle is not None and pStyle in style_numpr_map:
-            numId = style_numpr_map[pStyle]['numId']
-            ilvl = style_numpr_map[pStyle]['ilvl']
+        elif pStyle is not None and pStyle in style_info_map:
+            numId = style_info_map[pStyle]['numId']
+            ilvl = style_info_map[pStyle]['ilvl']
         text = get_text(p)
-        if pStyle and pStyle.startswith('Heading'):
+        # Only treat as heading if outlineLvl is set
+        if outlineLvl is not None:
             number = None
-            level = style_level
+            level = int(outlineLvl)
             # If numbering info is available, reconstruct heading number
             if numId is not None and ilvl is not None:
                 absnumid = numid_to_absnumid.get(numId)
